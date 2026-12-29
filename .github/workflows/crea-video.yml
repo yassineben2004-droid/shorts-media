@@ -1,0 +1,75 @@
+name: Crea video
+
+on:
+  workflow_dispatch:
+    inputs:
+      righe:
+        description: "Righe del calendario, es. 7-45 oppure 7,9,12"
+        required: true
+        default: "7-45"
+
+permissions:
+  contents: write
+
+jobs:
+  prepara:
+    runs-on: ubuntu-latest
+    outputs:
+      righe: ${{ steps.r.outputs.righe }}
+    steps:
+      - id: r
+        env:
+          RIGHE: ${{ inputs.righe }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, re
+          s = os.environ["RIGHE"].replace(" ", "")
+          assert re.fullmatch(r"\d+(-\d+)?(,\d+(-\d+)?)*", s), "formato non valido"
+          v = []
+          for p in s.split(","):
+              a, _, b = p.partition("-"); v += range(int(a), int(b or a) + 1)
+          assert v and max(v) <= 45 and min(v) >= 1
+          print("righe=" + json.dumps(sorted(set(v))))
+          PY
+      - name: Bozza privata dove salvare i video
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release view bouncynotes-lotto-1 >/dev/null 2>&1 || gh release create bouncynotes-lotto-1 --draft --title "Bouncy Notes, lotto 1" --notes "Video da scaricare e pubblicare. Accanto a ogni video c'e' il testo con titolo e descrizione."
+  video:
+    needs: prepara
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        riga: ${{ fromJSON(needs.prepara.outputs.righe) }}
+    defaults:
+      run:
+        working-directory: canali/bouncynotes
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "20" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - name: Strumenti
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+          sudo apt-get install -y ffmpeg fonts-inter
+          pip install numpy
+      - name: Crea il video
+        run: python crea.py ${{ matrix.riga }}
+      - name: Salva nella bozza
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          for i in 1 2 3 4 5; do gh release upload bouncynotes-lotto-1 uscita/*.mp4 uscita/*.txt --clobber && exit 0; sleep $((i*10)); done; exit 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: anteprima-${{ matrix.riga }}
+          path: canali/bouncynotes/uscita/*.jpg
+          retention-days: 7

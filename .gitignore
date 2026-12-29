@@ -1,0 +1,9 @@
+node_modules/
+__pycache__/
+v/
+uscita/
+*.mp4
+*.wav
+token*.json
+client_secret*.json
+.env*
